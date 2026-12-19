@@ -69,6 +69,14 @@ button.stat.late[aria-pressed="true"] b{color:#b1352a}
 details.set{background:var(--surface);border-radius:var(--r-md);padding:10px 14px;box-shadow:var(--shadow)}
 details.set summary{cursor:pointer;color:var(--muted);font-size:.85rem}
 details.set form{padding:0}
+.mng-hint{font-size:.78rem;color:var(--muted);margin:10px 0}
+ul.mng-list{gap:6px}
+.mng-list li{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;box-shadow:none;background:var(--surface-2);border-radius:var(--r-sm)}
+.mng-list li::before{display:none}
+.mng-list .nm{flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}
+.mng-list .cnt{font-size:.75rem;color:var(--muted);white-space:nowrap}
+.mng-hidden{margin-top:12px;font-size:.78rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mng-hidden .chip{font-size:.78rem;padding:3px 10px}
 
 /* Client boxes */
 .groups{display:flex;flex-direction:column;gap:12px}
@@ -218,6 +226,13 @@ li.editing::before{background:var(--accent)}
 
   <section class="groups" id="groups" aria-label="依業主分類"></section>
 
+  <details class="set mng" id="mngBox">
+    <summary>管理業主清單</summary>
+    <p class="mng-hint">刪除後，業主不會再出現在選單和「已無待辦」裡；已經標這個業主的待辦會保留原本的標示。刪錯了可以在下方「已刪除」按「恢復」。</p>
+    <ul class="mng-list" id="mngList"></ul>
+    <div id="mngHidden"></div>
+  </details>
+
 
 
   <details class="add" id="addBox">
@@ -253,7 +268,7 @@ li.editing::before{background:var(--accent)}
   <div id="list"><div class="empty"><strong>尚未連線</strong>先在上方「GitHub 連線設定」填入帳號、repo 和 token。</div></div>
 
   <div class="tools"><button type="button" id="refreshBtn">重新整理</button></div>
-  <p class="note">資料存在你的私人 GitHub repo。也可以在 Claude 對話裡說「增加待辦」。<br>版本 G13（12/19）</p>
+  <p class="note">資料存在你的私人 GitHub repo。也可以在 Claude 對話裡說「增加待辦」。<br>版本 G14（12/19）</p>
 </div>
 
 <script>
@@ -274,6 +289,7 @@ li.editing::before{background:var(--accent)}
   function fillSel(s,list,keep,extra){const v=keep??s.value;s.replaceChildren(...(extra||[]).map(([a,b])=>new Option(b,a)),...list.map(x=>new Option(x,x)),new Option("＋ 其他（自行輸入）",OTHER));s.value=(list.includes(v)||v===OTHER||(extra||[]).some(e=>e[0]===v))?v:(extra&&extra.length?extra[0][0]:list[0]);}
   function addTo(d,key,v,base){if(!v||base.includes(v))return;d[key]=d[key]||[];if(!d[key].includes(v))d[key].push(v);}
   const whoOf=t=>t.assignee||"我";
+  let hiddenClients=[], pendingCliDel=null;
   let presetClients=[], todos=[], cat="", client="", pendingDel=null, editingId=null, sha=null, busy=false;
   let cfg={owner:"",repo:"todo-data",token:""};
   try{const c=JSON.parse(localStorage.getItem("todoCfg")||"{}");Object.assign(cfg,c);}catch(e){}
@@ -308,7 +324,7 @@ li.editing::before{background:var(--accent)}
     if(!r.ok){setConn("連線失敗："+errText(r.status),false);throw new Error(errText(r.status));}
     const j=await r.json(); sha=j.sha;
     const d=JSON.parse(b64dec(j.content)||"{}");
-    presetClients=Array.isArray(d.clients)?d.clients:[]; presetCats=Array.isArray(d.categories)?d.categories:[]; presetPeople=Array.isArray(d.people)?d.people:[]; todos=Array.isArray(d.todos)?d.todos:[];
+    presetClients=Array.isArray(d.clients)?d.clients:[]; hiddenClients=Array.isArray(d.hiddenClients)?d.hiddenClients:[]; presetCats=Array.isArray(d.categories)?d.categories:[]; presetPeople=Array.isArray(d.people)?d.people:[]; todos=Array.isArray(d.todos)?d.todos:[];
     if(RO) todos=todos.filter(t=>t.category!=="私人");
     setConn(RO?"已連線（唯讀）":"已連線 GitHub",true); render(); return d;
   }
@@ -323,7 +339,7 @@ li.editing::before{background:var(--accent)}
         fn(d);
         const body=JSON.stringify({message:label,content:b64enc(JSON.stringify(d,null,2)+"\n"),sha});
         const r=await fetch(api(),{method:"PUT",headers:Object.assign({"Content-Type":"application/json"},hdr()),body});
-        if(r.ok){const j=await r.json();sha=j.content.sha;presetClients=d.clients||[];todos=d.todos||[];render();return true;}
+        if(r.ok){const j=await r.json();sha=j.content.sha;presetClients=d.clients||[];hiddenClients=d.hiddenClients||[];presetCats=d.categories||[];presetPeople=d.people||[];todos=d.todos||[];render();return true;}
         if(r.status!==409&&r.status!==422){setConn("寫入失敗："+errText(r.status),false);toast("寫入失敗："+errText(r.status));return false;}
       }
       toast("寫入衝突，請按重新整理後再試");return false;
@@ -412,7 +428,35 @@ li.editing::before{background:var(--accent)}
     const ul=document.createElement("ul"); items.forEach(t=>ul.appendChild(itemEl(t)));
     s.append(h,ul); return s;
   }
-  function allClients(){return [...new Set(DEFAULT_CLIENTS.concat(presetClients,todos.map(t=>t.client)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh-Hant"));}
+  function knownClients(){return [...new Set(DEFAULT_CLIENTS.concat(presetClients,todos.map(t=>t.client)).filter(c=>c&&c!=="無特定"))].sort((a,b)=>a.localeCompare(b,"zh-Hant"));}
+  function allClients(){return knownClients().filter(c=>!hiddenClients.includes(c));}
+  function renderMng(){
+    if(RO){$("mngBox").hidden=true;return;}
+    const ul=$("mngList"); ul.replaceChildren();
+    for(const c of allClients()){
+      const n=todos.filter(t=>t.client===c).length, open=todos.filter(t=>t.client===c&&!t.done).length;
+      const li=document.createElement("li");
+      const nm=document.createElement("span"); nm.className="nm"; nm.textContent=c;
+      const ct=document.createElement("span"); ct.className="cnt"; ct.textContent=n?("待辦 "+n+" 筆"+(open?"・未完成 "+open:"")):"無待辦";
+      const del=document.createElement("button"); del.type="button"; del.className="del"+(pendingCliDel===c?" confirm":""); del.textContent=pendingCliDel===c?"確認刪除":"刪除";
+      del.addEventListener("click",async()=>{
+        if(pendingCliDel!==c){pendingCliDel=c;renderMng();setTimeout(()=>{if(pendingCliDel===c){pendingCliDel=null;renderMng();}},4000);return;}
+        pendingCliDel=null;
+        const ok=await mutate(dd=>{dd.clients=(dd.clients||[]).filter(x=>x!==c);dd.hiddenClients=dd.hiddenClients||[];if(!dd.hiddenClients.includes(c))dd.hiddenClients.push(c);},"刪除業主："+c);
+        if(ok){if(gcli===c){grp="";gcli="";}toast("已刪除業主「"+c+"」");}
+      });
+      li.append(nm,ct,del); ul.appendChild(li);
+    }
+    const hb=$("mngHidden"); hb.replaceChildren();
+    if(hiddenClients.length){
+      hb.className="mng-hidden"; const l=document.createElement("span"); l.textContent="已刪除："; hb.appendChild(l);
+      for(const c of hiddenClients){
+        const b=document.createElement("button"); b.type="button"; b.className="chip"; b.textContent=c+"　恢復";
+        b.addEventListener("click",async()=>{if(await mutate(dd=>{dd.hiddenClients=(dd.hiddenClients||[]).filter(x=>x!==c);dd.clients=dd.clients||[];if(!dd.clients.includes(c))dd.clients.push(c);},"恢復業主："+c))toast("已恢復「"+c+"」");});
+        hb.appendChild(b);
+      }
+    }
+  }
   function makeSeg(box,hidden,val){
     const opts=[["","不指定"],["早上","早上"],["下午","下午"],["晚上","晚上"]];
     box.replaceChildren(...opts.map(([v,tx])=>{const b=document.createElement("button");b.type="button";b.dataset.v=v;b.textContent=tx;return b;}));
@@ -444,7 +488,7 @@ li.editing::before{background:var(--accent)}
         g.appendChild(b);
       }
       const zr=document.createElement("div"); zr.className="zero-row";
-      [...g.querySelectorAll(".tile.zero")].forEach(z=>{if(z.dataset.c===NOCLI)z.remove();else zr.appendChild(z);});
+      [...g.querySelectorAll(".tile.zero")].forEach(z=>{if(z.dataset.c===NOCLI||hiddenClients.includes(z.dataset.c))z.remove();else zr.appendChild(z);});
       if(g.children.length) sec.appendChild(g);
       else {const p=document.createElement("div");p.className="none";p.textContent="目前沒有未完成的待辦";sec.appendChild(p);}
       if(zr.children.length){const l=document.createElement("span");l.className="lbl";l.textContent="已無待辦：";zr.prepend(l);sec.appendChild(zr);}
@@ -467,7 +511,7 @@ li.editing::before{background:var(--accent)}
     cs.replaceChildren(new Option("（不指定）",""),...clients.map(c=>new Option(c,c)),new Option("＋ 其他（自行輸入）","__other"));
     cs.value=(curC==="__other"||clients.includes(curC))?curC:"";
     const inDue=t=>!dueF||(!t.done&&(dueF==="late"?d(t)<0:dueF==="today"?d(t)===0:d(t)>0&&d(t)<=7));
-    renderGroups(open,d);
+    renderGroups(open,d); renderMng();
     const shown=todos.filter(t=>(!grp||(grpOf(t)===grp&&cliOf(t)===gcli))&&(!cat||t.category===cat)&&(!client||t.client===client)&&(!who||whoOf(t)===who)&&inDue(t));
     document.querySelectorAll("button.stat").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.due===dueF)));
     const SO={"早上":1,"下午":2,"晚上":3};
