@@ -188,6 +188,27 @@ li.editing::before{background:var(--accent)}
 .note{font-size:.78rem;color:var(--muted);text-align:center;line-height:1.7}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 18px;border-radius:999px;font-size:.9rem;box-shadow:var(--shadow-pop)}
 .tools{display:flex;gap:8px;justify-content:center}
+/* G15 */
+.hero-top{position:relative}
+#cfgBtn{position:absolute;top:0;right:0;border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:999px;width:32px;height:32px;font-size:1rem;cursor:pointer;line-height:1}
+li{grid-template-columns:auto 1fr}
+.row2{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;margin-top:8px}
+.acts{flex-direction:row;align-items:center;gap:4px;margin-left:auto}
+.post{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:.72rem;color:var(--muted)}
+.post button{border:1px dashed var(--line-input);background:transparent;color:var(--fg);font:inherit;font-size:.74rem;border-radius:999px;padding:2px 9px;cursor:pointer}
+.post button:hover{background:var(--surface)}
+.grp summary{list-style:none;cursor:pointer}
+.grp summary::-webkit-details-marker{display:none}
+.grp summary h2::after{content:"";width:8px;height:8px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);margin-left:4px;margin-bottom:3px;transition:transform .15s}
+.grp:not([open]) summary h2::after{transform:rotate(-45deg);margin-bottom:0}
+.grp:not([open]) summary h2{margin-bottom:0}
+.grp summary h2 small{order:2} .grp summary h2::after{order:3}
+.zero-tog{border:0;background:none;color:var(--muted);font:inherit;font-size:.74rem;cursor:pointer;padding:6px 0 0;text-decoration:underline;text-underline-offset:3px}
+.toolbar{display:grid;grid-template-columns:1fr auto;gap:8px}
+.toolbar input[type=search]{width:100%;border-radius:999px;padding:9px 14px 9px 36px;border-color:var(--line);background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23879390' stroke-width='2'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='M11 11l4 4'/%3E%3C/svg%3E") no-repeat 13px center;font-size:16px}
+.toolbar select{border-radius:999px;border-color:var(--line);padding:8px 12px}
+.toolbar #clientFilter{grid-column:1/-1}
+mark{background:#ffe9a8;color:inherit;border-radius:3px;padding:0 1px}
 .tools button{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:7px 18px;font:inherit;font-size:.85rem;cursor:pointer}
 @media (max-width:600px){
   form{grid-template-columns:1fr;gap:12px}
@@ -205,6 +226,7 @@ li.editing::before{background:var(--accent)}
   <header class="hero">
     <div class="hero-top">
       <h1>待辦看板</h1>
+      <button type="button" id="cfgBtn" aria-label="GitHub 連線設定" hidden>⚙</button>
       <div class="today"><span id="today"></span><span id="conn">未設定</span></div>
     </div>
     <div class="summary">
@@ -261,21 +283,24 @@ li.editing::before{background:var(--accent)}
 
   <div class="filters" role="group" aria-label="類別篩選" id="catChips"></div>
   <div class="filters" role="group" aria-label="執行者篩選" id="whoChips"></div>
-  <div class="filters">
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="搜尋事項、業主、執行者" aria-label="搜尋待辦" autocomplete="off">
+    <select id="sortBy" aria-label="排序"><option value="due">依截止日</option><option value="client">依業主</option><option value="who">依執行者</option><option value="cat">依類別</option></select>
     <select id="clientFilter" aria-label="業主／案場篩選"><option value="">所有業主／案場</option></select>
   </div>
 
   <div id="list"><div class="empty"><strong>尚未連線</strong>先在上方「GitHub 連線設定」填入帳號、repo 和 token。</div></div>
 
   <div class="tools"><button type="button" id="refreshBtn">重新整理</button></div>
-  <p class="note">資料存在你的私人 GitHub repo。也可以在 Claude 對話裡說「增加待辦」。<br>版本 G14（12/19）</p>
+  <p class="note">資料存在你的私人 GitHub repo。也可以在 Claude 對話裡說「增加待辦」。<br>版本 G15（12/23）</p>
 </div>
 
 <script>
 (function(){
   const $=id=>document.getElementById(id);
   const DEFAULT_CLIENTS=["妃鉑","耆安","燃舍","豹發力","手機王","金日昇"];
-  let dueF="", who="", grp="", gcli="";
+  let dueF="", who="", grp="", gcli="", q="", sortBy="due", showZero={};
+  let collapsed={}; try{collapsed=JSON.parse(localStorage.getItem("grpCollapsed")||"{}");sortBy=localStorage.getItem("sortBy")||"due";}catch(e){}
   const GROUPS=[["mh","管理・人資"],["eng","工程"],["own","私人"]];
   const grpOf=t=>t.category==="工程"?"eng":t.category==="私人"?"own":"mh";
   const NOCLI="__none";
@@ -326,7 +351,8 @@ li.editing::before{background:var(--accent)}
     const d=JSON.parse(b64dec(j.content)||"{}");
     presetClients=Array.isArray(d.clients)?d.clients:[]; hiddenClients=Array.isArray(d.hiddenClients)?d.hiddenClients:[]; presetCats=Array.isArray(d.categories)?d.categories:[]; presetPeople=Array.isArray(d.people)?d.people:[]; todos=Array.isArray(d.todos)?d.todos:[];
     if(RO) todos=todos.filter(t=>t.category!=="私人");
-    setConn(RO?"已連線（唯讀）":"已連線 GitHub",true); render(); return d;
+    setConn(RO?"已連線（唯讀）":"已連線 GitHub",true);
+    if(!$("setBox").open){$("setBox").hidden=true;} $("cfgBtn").hidden=false; render(); return d;
   }
 
   // 每次寫入：先讀最新 → 套用修改 → 存回；若同時有人改過（409）就重來一次
@@ -401,6 +427,7 @@ li.editing::before{background:var(--accent)}
     {const w=document.createElement("span");w.className="who";w.textContent="執行："+whoOf(t);meta.appendChild(w);}
     if(t.client){const c=document.createElement("span");c.textContent=t.client;meta.appendChild(c);}
     if(t.due){const n=dayDiff(t.due);const d=document.createElement("span");d.className="due"+(!t.done&&n<0?" late":!t.done&&n<=2?" soon":"");d.textContent=fmtDue(t.due)+(t.slot?" "+t.slot:"")+(t.done?"":" · "+rel(n));meta.appendChild(d);}
+    if(q){const i=(t.title||"").toLowerCase().indexOf(q);if(i>=0){ti.textContent="";const s=t.title;ti.append(s.slice(0,i));const mk=document.createElement("mark");mk.textContent=s.slice(i,i+q.length);ti.append(mk,s.slice(i+q.length));}}
     body.append(ti,meta);
     const del=document.createElement("button"); del.className="del"; del.type="button"; del.textContent="刪除"; del.hidden=RO;
     if(pendingDel===t.id){del.classList.add("confirm");del.textContent="確認刪除";}
@@ -420,7 +447,21 @@ li.editing::before{background:var(--accent)}
       if(ok){editingId=copy.id;pendingDel=null;render();toast("已複製，可直接修改");}
     });
     const acts=document.createElement("div"); acts.className="acts"; acts.append(ed,cp,del);
-    li.append(cb,body,acts); return li;
+    const row=document.createElement("div"); row.className="row2";
+    if(!t.done&&t.due&&!RO&&dayDiff(t.due)<=0){
+      const pb=document.createElement("div"); pb.className="post"; pb.append("延後：");
+      const now=new Date(); now.setHours(0,0,0,0);
+      const nextMon=new Date(now); nextMon.setDate(now.getDate()+((8-now.getDay())%7||7));
+      for(const [lab,dt] of [["明天",new Date(now.getTime()+864e5)],["下週一",nextMon],["一週後",new Date(now.getTime()+7*864e5)]]){
+        const b=document.createElement("button"); b.type="button"; b.textContent=lab;
+        b.addEventListener("click",async()=>{const nd=ymd(dt);b.disabled=true;if(await mutate(dd=>{const x=(dd.todos||[]).find(y=>y.id===t.id);if(x)x.due=nd;},"延後："+t.title+" → "+nd))toast("已延到 "+fmtDue(nd));else b.disabled=false;});
+        pb.appendChild(b);
+      }
+      row.appendChild(pb);
+    }
+    if(!RO) row.appendChild(acts);
+    if(row.children.length) body.appendChild(row);
+    li.append(cb,body); return li;
   }
   function group(label,items,cls){
     const s=document.createElement("section"); s.className="group "+(cls||"");
@@ -470,8 +511,10 @@ li.editing::before{background:var(--accent)}
     for(const [k,name] of GROUPS){
       if(RO&&k==="own") continue;
       const all=todos.filter(t=>grpOf(t)===k), op=open.filter(t=>grpOf(t)===k);
-      const sec=document.createElement("div"); sec.className="grp g-"+k;
-      const h2=document.createElement("h2"); h2.textContent=name; const sm=document.createElement("small"); sm.textContent=op.length+" 筆未完成"; h2.appendChild(sm); sec.appendChild(h2);
+      const sec=document.createElement("details"); sec.className="grp g-"+k; sec.open=!collapsed[k];
+      sec.addEventListener("toggle",()=>{collapsed[k]=!sec.open;try{localStorage.setItem("grpCollapsed",JSON.stringify(collapsed));}catch(e){}});
+      const su=document.createElement("summary");
+      const h2=document.createElement("h2"); h2.textContent=name; const sm=document.createElement("small"); sm.textContent=op.length+" 筆未完成"; h2.appendChild(sm); su.appendChild(h2); sec.appendChild(su);
       const m=new Map(); all.forEach(t=>{const c=cliOf(t); if(!m.has(c)) m.set(c,{n:0,late:0}); });
       op.forEach(t=>{const e=m.get(cliOf(t)); e.n++; if(d(t)<0) e.late++;});
       if(!m.size){const p=document.createElement("div");p.className="none";p.textContent="目前沒有這類待辦";sec.appendChild(p);box.appendChild(sec);continue;}
@@ -491,7 +534,14 @@ li.editing::before{background:var(--accent)}
       [...g.querySelectorAll(".tile.zero")].forEach(z=>{if(z.dataset.c===NOCLI||hiddenClients.includes(z.dataset.c))z.remove();else zr.appendChild(z);});
       if(g.children.length) sec.appendChild(g);
       else {const p=document.createElement("div");p.className="none";p.textContent="目前沒有未完成的待辦";sec.appendChild(p);}
-      if(zr.children.length){const l=document.createElement("span");l.className="lbl";l.textContent="已無待辦：";zr.prepend(l);sec.appendChild(zr);}
+      if(zr.children.length){
+        const n=zr.children.length;
+        const l=document.createElement("span");l.className="lbl";l.textContent="已無待辦：";zr.prepend(l);
+        const tg=document.createElement("button");tg.type="button";tg.className="zero-tog";
+        const sync=()=>{zr.hidden=!showZero[k];tg.textContent=showZero[k]?"收起已無待辦的業主":"顯示已無待辦的業主（"+n+"）";};
+        tg.addEventListener("click",()=>{showZero[k]=!showZero[k];sync();});
+        sync(); sec.append(tg,zr);
+      }
       box.appendChild(sec);
     }
   }
@@ -512,10 +562,12 @@ li.editing::before{background:var(--accent)}
     cs.value=(curC==="__other"||clients.includes(curC))?curC:"";
     const inDue=t=>!dueF||(!t.done&&(dueF==="late"?d(t)<0:dueF==="today"?d(t)===0:d(t)>0&&d(t)<=7));
     renderGroups(open,d); renderMng();
-    const shown=todos.filter(t=>(!grp||(grpOf(t)===grp&&cliOf(t)===gcli))&&(!cat||t.category===cat)&&(!client||t.client===client)&&(!who||whoOf(t)===who)&&inDue(t));
+    const shown=todos.filter(t=>(!grp||(grpOf(t)===grp&&cliOf(t)===gcli))&&(!cat||t.category===cat)&&(!client||t.client===client)&&(!who||whoOf(t)===who)&&inDue(t)&&(!q||[t.title,t.client,whoOf(t),t.category].some(v=>(v||"").toLowerCase().includes(q))));
     document.querySelectorAll("button.stat").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.due===dueF)));
     const SO={"早上":1,"下午":2,"晚上":3};
-    const byDue=(a,b)=>(a.due||"9999").localeCompare(b.due||"9999")||((SO[a.slot]||4)-(SO[b.slot]||4));
+    const byDate=(a,b)=>(a.due||"9999").localeCompare(b.due||"9999")||((SO[a.slot]||4)-(SO[b.slot]||4));
+    const key={client:t=>t.client&&t.client!=="無特定"?t.client:"\uffff",who:t=>whoOf(t),cat:t=>t.category||"\uffff"}[sortBy];
+    const byDue=key?(a,b)=>key(a).localeCompare(key(b),"zh-Hant")||byDate(a,b):byDate;
     const o=shown.filter(t=>!t.done).sort(byDue), done=shown.filter(t=>t.done).sort((a,b)=>byDue(b,a));
     const list=$("list"); list.replaceChildren();
     if(grp){const bar=document.createElement("div");bar.className="duebar";const lab=document.createElement("span");lab.textContent="只顯示："+GROUPS.find(g=>g[0]===grp)[1]+" › "+(gcli===NOCLI?"未指定業主":gcli)+"（"+shown.filter(t=>!t.done).length+" 筆未完成）";const x=document.createElement("button");x.type="button";x.textContent="顯示全部";x.addEventListener("click",()=>{grp="";gcli="";render();});bar.append(lab,x);list.appendChild(bar);}
@@ -618,6 +670,10 @@ li.editing::before{background:var(--accent)}
   $("fCat").addEventListener("change",e=>{const o=e.target.value===OTHER;$("catOtherWrap").hidden=!o;if(o)$("fCatNew").focus();});
   $("fWho").addEventListener("change",e=>{const o=e.target.value===OTHER;$("whoOtherWrap").hidden=!o;if(o)$("fWhoNew").focus();});
   $("clientFilter").addEventListener("change",e=>{client=e.target.value;render();});
+  let qT; $("q").addEventListener("input",e=>{clearTimeout(qT);qT=setTimeout(()=>{q=e.target.value.trim().toLowerCase();render();},150);});
+  $("sortBy").value=sortBy;
+  $("sortBy").addEventListener("change",e=>{sortBy=e.target.value;try{localStorage.setItem("sortBy",sortBy);}catch(err){}render();});
+  $("cfgBtn").addEventListener("click",()=>{const s=$("setBox");s.hidden=!s.hidden;s.open=!s.hidden;});
   document.querySelectorAll("button.stat").forEach(b=>b.addEventListener("click",()=>{dueF=dueF===b.dataset.due?"":b.dataset.due;render();$("list").scrollIntoView({behavior:"smooth",block:"start"});}));
   $("refreshBtn").addEventListener("click",()=>load().catch(()=>{}));
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&!busy&&!editingId)load().catch(()=>{});});
